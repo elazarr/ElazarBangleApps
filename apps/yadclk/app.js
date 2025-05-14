@@ -60,6 +60,7 @@ var eventTitleOffset = 0; // For vertical scroll state
 // but on the following day
 const SEC_PER_HOUR = 60 * 60;
 const EVENTS_PREVIEW_LIMIT = 23 * SEC_PER_HOUR; // 23 hours in seconds
+const CAL_EVENT_NOTIF_TIMEOUT = 45 * 1000; // Timeout on calendar event notification
 
 function drawWeather() {
   const w = weather.get();
@@ -119,7 +120,7 @@ function drawCalEvents(vScrollOffset) {
 
 // Handle notification about upcoming next event
 // Return `true` if a notification was initiated
-function handleCalNotif()
+function handleNextEventNotif()
 {
   if (!nextEventTitle)
     return false;
@@ -133,15 +134,26 @@ function handleCalNotif()
     nextEventNotifMinutes.shift(); // Clear snooze minutes currently used
     disableClock(); // Avoid clock drawn while notification prompt appears
     Bangle.buzz(250);
-    E.showPrompt(nextEventTitle, {title: `In ${minutes2Next} min.`, buttons: {"OK": 0}})
-      .then((_) => { 
-        // After "OK" touched restore clock face
-        enableClock(); 
+    // Set timeout in case "Ok" is not pressed within timeout
+    timeoutId = setTimeout(() => {
+      initClock();
+    }, CAL_EVENT_NOTIF_TIMEOUT);
+    const buttons = nextEventNotifMinutes[0] ? {"OK": 0, "Snooze": 1} : {"OK": 0}; 
+    // On last notification don't show "Snooze" option
+    E.showPrompt(nextEventTitle, {title: `In ${minutes2Next} min.`, buttons})
+      .then((v) => {
+        clearTimeout(timeoutId);
+        if (v == 0) { // "OK" clicked - Dismiss any remaining notifications
+          nextEventNotifMinutes = [];
+        }
+        initClock(); 
       });
     return true;
   }
   return false
 }
+
+//const TEST_START_TIME = getTime(); //TEST
 
 // Update calendar events from Android calendar, if available
 function updateCalEvents() {
@@ -185,7 +197,8 @@ function updateCalEvents() {
         nextEventTime = startTime; // Save for testing against other events in the future
       }
     }
-
+    //nextEventTitle = "Test event 123"; //TEST
+    //nextEventTime = TEST_START_TIME + 60*5 - 1; //TEST
     if (nextEventTime && prevNextEventTime != nextEventTime) { // New next event time
       // Rearm notification snooze series for new "next event"
       nextEventNotifMinutes = [5, 3, 1];
@@ -233,7 +246,7 @@ function updateClock(forceDrawAll) {
   if (curd.getSeconds() == 0 || forceDrawAll) { // Start of a minute or full redraw
     updateCalEvents();
     eventTitleOffset = 0; // Reset events title scroll offset
-    if (handleCalNotif())
+    if (handleNextEventNotif())
       return; // Do not draw clock if a notification was drawn
     // Should update the whole clock face
     g.reset();
@@ -286,7 +299,11 @@ function initClock()
     }
   });
 
-  enableClock();
+  isClockEnabled = true;
+  // Schedule clock update every second
+  // TODO: Avoid timer event every second if locked
+  clockUpdatesInterval = setInterval(updateClock, 1000);
+  updateClock(true); // Full clock drawing
 }
 
 function disableClock() {
@@ -295,16 +312,7 @@ function disableClock() {
   isClockEnabled = false;
   clearInterval(clockUpdatesInterval);
   clockUpdatesInterval = undefined;
-}
-
-function enableClock() {
-  if (isClockEnabled)
-    return;
-  isClockEnabled = true;
-  updateClock(true); // Full clock drawing
-  // Schedule clock update every second
-  // TODO: Avoid timer event every second if locked
-  clockUpdatesInterval = setInterval(updateClock, 1000);
+  Bangle.setUI(); // Clear clock UI settings
 }
 
 
