@@ -9,6 +9,7 @@ const FONT4DIGITS = "7x11Numeric7Seg:5";
 const FONT4DIGITS_SMALL = "7x11Numeric7Seg:2";
 const FONT4TEXT = "Dylex7x13:2"; // Font for generic free text (full ISO8859-1 support)
 const FONT4TEXT_SMALL = "6x8:2"; // For calendar events (a little smaller)
+const FONT4TEXT_BIG = "Dylex7x13:4"; // Font for generic free text (full ISO8859-1 support)
 
 // Generic display locations
 const LCD_CENTER_H = g.getWidth()/2;
@@ -136,7 +137,7 @@ function handleNextEventNotif()
     Bangle.buzz(250);
     // Set timeout in case "Ok" is not pressed within timeout
     timeoutId = setTimeout(() => {
-      initClock();
+      enableClock();
     }, CAL_EVENT_NOTIF_TIMEOUT);
     const buttons = nextEventNotifMinutes[0] ? {"OK": 0, "Snooze": 1} : {"OK": 0}; 
     // On last notification don't show "Snooze" option
@@ -146,7 +147,7 @@ function handleNextEventNotif()
         if (v == 0) { // "OK" clicked - Dismiss any remaining notifications
           nextEventNotifMinutes = [];
         }
-        initClock(); 
+        enableClock(); 
       });
     return true;
   }
@@ -264,11 +265,11 @@ function updateClock(forceDrawAll) {
   }
 }
 
-// Global context for updates
+// Global context for clock updates
 var isClockEnabled; // Set to 'false' when showing notifications
 var clockUpdatesInterval; // Handle of setInterval() while clock updates are active
 
-function initClock()
+function enableClock()
 {
   Bangle.loadWidgets();
   Bangle.setUI("clock");
@@ -282,7 +283,7 @@ function initClock()
   });
 
   // Set touch zones:
-  onTouchDeregister = Bangle.on("touch", (_zone, p) => {
+  Bangle.on("touch", (_zone, p) => {
     if (!isClockEnabled)
       return; // Ignore custom touch events if not showing clock face (i.e., notification state)
     // Touch in events preview section -> Agenda app
@@ -316,5 +317,84 @@ function disableClock() {
 }
 
 
+//
+// Battery charging handling
+//
+
+const ICON_CHARGE_FULL = require("heatshrink").decompress(atob("nl4wcBkmSpIC/AX4C3yDGGC5wVGgQs/Fk+f/4AFCJEnCAwAJ/gXDHowAKg5TJABZfCQA4ALFjRvP+AsEh/AFRs/Fgv8CpsDFn4s/Fn4s/Fn4s/Fn4skgf/AAQgDFhs/CoQgEFk/gFin+QyIsVj4VCEwIsPgIVC/CzRFgeAFnsPZAwsOeo4sQZAgsRZAgsNv7IGFhsHFgQVFFkyeFFh5xGFiBEEFiH4LKuAFkwXDBAosMIgX+WaIsDcCQjBcCYjBN4IsVTYgsQDoosP8AVFFhybGFhsBNwwsOj6bGFh34FijmGFhyMGFktwCo4sMg4VIcBosUABIs/Fn4s/Fn4s/Fn4s/FhP/ABwsFCp4sFACIsEACIsCkAsUyQVRg4sCAX4C/ATY"));
+const ICON_CHARGE_HALF = require("heatshrink").decompress(atob("nl4wcBkmSpIC/AX4C3zzFFg4XObg0CFhuQCwws/FnN//4AC+AWGBYf/5IXC8AQGABQyCbQwAMKZIsOQAJNEABRlBFgcPCx4s/Fn4s/Fn4s/Fn4s/Fn4s/Fn4s/Fn4s/FmfAgAAMn4sF/gVNgYs/Fn8cFikOFivgFilwFigOBFicfBwIsSgP/Fin/wAsTh/4Fic/O5IsKgf/JQwsO/4ABEAgsMCgX//wsQh4WDfAgsLg4VDZYgsMv4VCTwrgPZYrgOj6eGFh5uEFh5uFFh6eBcCaeBFil/TYosPDowsNgf+CowsNn6bFFks4CowsNj+AFicBcwwsOTY4sNhwVHFhkHCpCGNFigAJFn4s3/4AOFgwWPFgoARFgYARFgWeFisnLB///gUBC4QC/AX4CDA=="));
+const ICON_CHARGE_LOW = require("heatshrink").decompress(atob("nl4wcBkmSpIC/AX4C3yDGGC5wVGgQs/Fk+f/4AE/IRIk4QFABX8C4Y9GABUHKZIALL4SAHABYsaN5/wFgkPCx4s/Fn4s/Fn4s/Fn4s644sU8F/Fifwn4sUgZZUwKGU4EfFifgBA4sM/wIHFkeAFinAgDIFFhv8gEHFiRuBZAwsN8EAeowsMBYIsT/EAAAgaDFhabBAAcBFhybBAAkfFhpuBAAgLEFhIgBAAi2EFhQVFcYosJNwq2FFhJuGWwrgLfASbFWZiJEcCCJENwgsOTYwsORIJuFFhv4NwwsN/hCBj4sSWwJiIFhqPIFhibFFhrIBn4sSeoJuGFhybHFhgLBCo4sMNxAsMwEHFif4gYVIFhibHFhqbIFhf8cwwsO44VJFhXgTZAsL/xuJFhZuJFhfxCpSzLFigALFn4s/Fn4s/Fn4s/FjQARFggARFgXgFimSCqMHFgQC/AX4Cb"));
+
+const CHARGE_ICON_POS_H = 30;
+const CHARGE_ICON_POS_V = 30;
+const CHARGE_TEXT_H = 100;
+const CHARGE_TEXT_V = 130;
+const CHARGE_TEXT_ALIGN_H = -1;
+const CHARGE_TEXT_ALIGN_V = -1;
+const CHARGE_TEXT_ROTATION = 3;
+
+var isChargingModeActive;
+var chargeUpdatesInterval; // Handle of setInterval() while in charging mode
+var chargeUpdateHigh = false; // State of charge display toggle
+
+function updateCharge() {
+  let curCharge = E.getBattery();
+  let curIcon;
+  if (curCharge <= 20) {
+    curIcon = chargeUpdateHigh ? ICON_CHARGE_HALF : ICON_CHARGE_LOW;
+  } else if (curCharge <= 80) {
+    curIcon = chargeUpdateHigh ? ICON_CHARGE_FULL : ICON_CHARGE_HALF;
+  } else {
+    curIcon = ICON_CHARGE_FULL;
+  }
+  g.drawImage(curIcon, CHARGE_ICON_POS_H, CHARGE_ICON_POS_V);
+  g.setFont(FONT4TEXT_BIG).setFontAlign(CHARGE_TEXT_ALIGN_H, CHARGE_TEXT_ALIGN_V, CHARGE_TEXT_ROTATION).setColor(0, 0, 0);
+  g.drawString(curCharge.toString() + "%", CHARGE_TEXT_H, CHARGE_TEXT_V, true /*clear background*/);
+  chargeUpdateHigh = !chargeUpdateHigh;
+}
+
+function enableChargingMode() {
+  if (isChargingModeActive)
+    return;
+  console.log("Charging mode enabled");
+  Bangle.setUI();
+  g.clear();
+  chargeUpdatesInterval = setInterval(updateCharge, 1000);
+  updateCharge();
+  isChargingModeActive = true;
+}
+
+function disableChargingMode() {
+  if (!isChargingModeActive)
+    return;
+  console.log("Charging mode disabled");
+  if (chargeUpdatesInterval) {
+    clearInterval(chargeUpdatesInterval);
+    chargeUpdatesInterval = undefined;
+  }
+  isChargingModeActive = false;
+}
+
+
+//
 // "main"
-initClock();
+//
+
+// Charging event to switch to charging mode display
+Bangle.on("charging", isCharging => { 
+  if (isCharging && !isChargingModeActive) {
+    console.log("Charging detected...");
+    disableClock();
+    enableChargingMode();
+  } else if (isChargingModeActive) {
+    console.log("Charging stopped.");
+    disableChargingMode();
+    enableClock();
+  }
+});
+
+if (Bangle.isCharging()) {
+  enableChargingMode();
+} else {
+  enableClock();
+}
