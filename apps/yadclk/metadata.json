@@ -1,16 +1,36 @@
-{ "id": "yadclk",
+{
+  "id": "yadclk",
   "name": "Yad Clock",
-  "shortName":"YadClock",
-  "version":"0.07",
+  "shortName": "YadClock",
+  "version": "0.08",
   "icon": "app.png",
-  "dependencies": {"android": "app", "weather":"app"},
+  "dependencies": {
+    "android": "app",
+    "weather": "app"
+  },
   "description": "Yet-Another-Digital clock.<br>Large 7-segment time with small date info.<br>In addition, shows the next calendar event and weather preview.<br>Touch the preview areas to launch Agenda or Weather app, respectively.",
-  "screenshots" : [ { "url":"screenshot-clock.png" } , { "url":"screenshot-charging.png" } ],
+  "screenshots": [
+    {
+      "url": "screenshot-clock.png"
+    },
+    {
+      "url": "screenshot-charging.png"
+    }
+  ],
   "type": "clock",
   "tags": "clocks",
-  "supports": ["BANGLEJS2"],
+  "supports": [
+    "BANGLEJS2"
+  ],
   "storage": [
-    {"name":"yadclk.app.js","url":"app.js"},
-    {"name":"yadclk.img","url":"app-icon.js","evaluate":true}
+    {
+      "name": "yadclk.app.js",
+      "url": "app.js"
+    },
+    {
+      "name": "yadclk.img",
+      "url": "app-icon.js",
+      "evaluate": true
+    }
   ]
 }

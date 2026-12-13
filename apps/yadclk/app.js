@@ -51,8 +51,10 @@ const WEATHER_ICON_SIZE = 15;
 var activeEventTitle;
 var nextEventTitle;
 var nextEventTime;
-var nextEventNotifMinutes; // Array of next event notification minutes
+var nextEventNotifMinutes = []; // Array of next event notification minutes
 var eventTitleOffset = 0; // For vertical scroll state
+var isNotifActive = false;
+var notifTimeoutId;
 
 // Constants to define events preview window limit
 // Since the preview only displays event hours
@@ -111,11 +113,22 @@ function drawCalEvents(vScrollOffset) {
     // Convert event timestamp in Unix Epoch seconds
     // to Date(epoch millisec) then use locale.time
     // to get current time without seconds
-    const startDate = Date(nextEventTime * 1000);
+    const startDate = new Date(nextEventTime * 1000);
     const timeStr = locale.time(startDate, 1);
     const ampm = locale.is12Hours() ? locale.meridian(startDate)[0] : "";
-    nextEventTimeStr = `${ampm}${timeStr}:`;
+    const nextEventTimeStr = `${ampm}${timeStr}:`;
     drawEventLine(nextEventTimeStr, nextEventTitle, EVENT_NEXT_POS_V, vScrollOffset);
+  }
+}
+
+function cancelNotifPrompt() {
+  if (notifTimeoutId) {
+    clearTimeout(notifTimeoutId);
+    notifTimeoutId = undefined;
+  }
+  if (isNotifActive) {
+    isNotifActive = false;
+    E.showPrompt();
   }
 }
 
@@ -135,60 +148,72 @@ function handleNextEventNotif()
     nextEventNotifMinutes.shift(); // Clear snooze minutes currently used
     disableClock(); // Avoid clock drawn while notification prompt appears
     Bangle.buzz(250);
+    isNotifActive = true;
     // Set timeout in case "Ok" is not pressed within timeout
-    timeoutId = setTimeout(() => {
-      enableClock();
+    notifTimeoutId = setTimeout(() => {
+      if (!isNotifActive)
+        return;
+      cancelNotifPrompt();
+      if (!isChargingModeActive) {
+        enableClock();
+      }
     }, CAL_EVENT_NOTIF_TIMEOUT);
     const buttons = nextEventNotifMinutes[0] ? {"OK": 0, "Snooze": 1} : {"OK": 0}; 
     // On last notification don't show "Snooze" option
     E.showPrompt(nextEventTitle, {title: `In ${minutes2Next} min.`, buttons})
       .then((v) => {
-        clearTimeout(timeoutId);
+        if (!isNotifActive)
+          return;
+        isNotifActive = false;
+        if (notifTimeoutId) {
+          clearTimeout(notifTimeoutId);
+          notifTimeoutId = undefined;
+        }
         if (v == 0) { // "OK" clicked - Dismiss any remaining notifications
           nextEventNotifMinutes = [];
         }
-        enableClock(); 
+        if (!isChargingModeActive) {
+          enableClock();
+        }
       });
     return true;
   }
-  return false
+  return false;
 }
 
 //const TEST_START_TIME = getTime(); //TEST
 
 // Update calendar events from Android calendar, if available
 function updateCalEvents() {
-  calendar = require("Storage").readJSON("android.calendar.json",true);
-  if (!calendar) {
-    console.warn("Could not fetch Android calendar data");
-    return;
-  }
   // Clear previous events strings
   activeEventTitle = undefined;
   nextEventTitle = undefined;
   const prevNextEventTime = nextEventTime; // Save to test if to re-arm notifications
   nextEventTime = undefined;
+  const calendar = require("Storage").readJSON("android.calendar.json", true);
+  if (!calendar) {
+    console.warn("Could not fetch Android calendar data");
+    return;
+  }
   var activeEndTime; // Save end time of selected active event
-  var nextStartTime; // Save start of selected next in case earlier is found
   // Scan events to find active and upcoming (next) event
   const now = getTime();
   const previewHorizon = now + EVENTS_PREVIEW_LIMIT;
-  for (var i in calendar) {
-    const e = calendar[i];
+  for (const e of calendar) {
     const startTime = e.timestamp;
     const endTime = startTime + e.durationInSeconds;
-    if (!activeEventTitle || (e.endTime < activeEndTime)) {
+    if (!activeEventTitle || (endTime < activeEndTime)) {
       // Look for active event if not found, yet,
       // or if there is a shorter event that is active now
       // (to handle case of events with long-span that has
       // focused short events within their time span)
       if (now >= startTime && now < endTime) {
         activeEventTitle = e.title;
-        activeEndTime = e.endTime;
+        activeEndTime = endTime;
         continue; // Cannot be "next"
       }
     }
-    if (!nextEventTitle || (startTime < nextStartTime)) {
+    if (!nextEventTitle || (startTime < nextEventTime)) {
       // If no upcoming event, yet,
       // or this event starts before previously set next event
       // (this sets next and the earliest in the future)
@@ -198,14 +223,13 @@ function updateCalEvents() {
         nextEventTime = startTime; // Save for testing against other events in the future
       }
     }
-    //nextEventTitle = "Test event 123"; //TEST
-    //nextEventTime = TEST_START_TIME + 60*5 - 1; //TEST
-    if (nextEventTime && prevNextEventTime != nextEventTime) { // New next event time
-      // Rearm notification snooze series for new "next event"
-      nextEventNotifMinutes = [5, 3, 1];
-    }
   }
-
+  //nextEventTitle = "Test event 123"; //TEST
+  //nextEventTime = TEST_START_TIME + 60*5 - 1; //TEST
+  if (nextEventTime && prevNextEventTime != nextEventTime) { // New next event time
+    // Rearm notification snooze series for new "next event"
+    nextEventNotifMinutes = [5, 3, 1];
+  }
 }
 
 // Draw main clock components: current time (no sec.) + date
@@ -266,41 +290,58 @@ function updateClock(forceDrawAll) {
 }
 
 // Global context for clock updates
-var isClockEnabled; // Set to 'false' when showing notifications
+var isClockEnabled = false; // Set to 'false' when showing notifications or charging
 var clockUpdatesInterval; // Handle of setInterval() while clock updates are active
 
-function enableClock()
-{
-  Bangle.loadWidgets();
-  Bangle.setUI("clock");
-  // Hook to "lock" event to trigger appearance/vanish of seconds 
-  // immediately when unlocked/locked
-  Bangle.on('lock', (locked,reason)=>{
-    console.log("lock event: locked =", locked, "reason =", reason);
-    if (isClockEnabled) {
-      updateClock(locked); // Force full update only when back to locked state (otherwise, only trigger seconds update)
-    }
-  });
+// Trigger appearance/vanish of seconds immediately when unlocked/locked
+function onLock(locked, reason) {
+  console.log("lock event: locked =", locked, "reason =", reason);
+  if (isClockEnabled) {
+    updateClock(locked); // Force full update only when back to locked state (otherwise, only trigger seconds update)
+  }
+}
 
-  // Set touch zones:
-  Bangle.on("touch", (_zone, p) => {
-    if (!isClockEnabled)
-      return; // Ignore custom touch events if not showing clock face (i.e., notification state)
-    // Touch in events preview section -> Agenda app
-    if (p.y > EVENT_FRAME_V) { 
-      console.log("Switching to Agenda app...");
-      // Provide haptic feedback before loading
-      Bangle.buzz(50).then(() => {load("agenda.app.js");} );
-    }
-    // Touch in weather preview section -> Weather app
-    else if ((p.y < TIME_SEP_POS_V) && (p.x > LCD_CENTER_H)) { // Touch where weather preview
-      console.log("Switching to weather app...")
-      // Provide haptic feedback before loading
-      Bangle.buzz(50).then(() => {load("weather.app.js");} );
-    }
-  });
+// Handle touch zones on the clock face
+function onTouch(_zone, p) {
+  if (!isClockEnabled)
+    return; // Ignore custom touch events if not showing clock face
+  // Touch in events preview section -> Agenda app
+  if (p.y > EVENT_FRAME_V) { 
+    console.log("Switching to Agenda app...");
+    // Provide haptic feedback before loading
+    Bangle.buzz(50).then(() => { load("agenda.app.js"); });
+  }
+  // Touch in weather preview section -> Weather app
+  else if ((p.y < TIME_SEP_POS_V) && (p.x > LCD_CENTER_H)) { // Touch where weather preview
+    console.log("Switching to weather app...");
+    // Provide haptic feedback before loading
+    Bangle.buzz(50).then(() => { load("weather.app.js"); });
+  }
+}
 
+function cleanupClock() {
+  if (!isClockEnabled)
+    return;
+  isClockEnabled = false;
+  if (clockUpdatesInterval) {
+    clearInterval(clockUpdatesInterval);
+    clockUpdatesInterval = undefined;
+  }
+  Bangle.removeListener("lock", onLock);
+  Bangle.removeListener("touch", onTouch);
+}
+
+function enableClock() {
+  if (isClockEnabled)
+    return;
   isClockEnabled = true;
+  Bangle.setUI({
+    mode: "clock",
+    remove: cleanupClock
+  });
+  Bangle.on("lock", onLock);
+  Bangle.on("touch", onTouch);
+
   // Schedule clock update every second
   // TODO: Avoid timer event every second if locked
   clockUpdatesInterval = setInterval(updateClock, 1000);
@@ -310,9 +351,7 @@ function enableClock()
 function disableClock() {
   if (!isClockEnabled)
     return;
-  isClockEnabled = false;
-  clearInterval(clockUpdatesInterval);
-  clockUpdatesInterval = undefined;
+  cleanupClock();
   Bangle.setUI(); // Clear clock UI settings
 }
 
@@ -359,7 +398,7 @@ function enableChargingMode() {
   console.log("Charging mode enabled");
   Bangle.setUI();
   g.clear();
-  chargeUpdatesInterval = setInterval(updateCharge, 1000);
+  chargeUpdatesInterval = setInterval(updateCharge, 10000);
   updateCharge();
   isChargingModeActive = true;
 }
@@ -380,13 +419,16 @@ function disableChargingMode() {
 // "main"
 //
 
+Bangle.loadWidgets();
+
 // Charging event to switch to charging mode display
 Bangle.on("charging", isCharging => { 
   if (isCharging && !isChargingModeActive) {
     console.log("Charging detected...");
+    cancelNotifPrompt();
     disableClock();
     enableChargingMode();
-  } else if (isChargingModeActive) {
+  } else if (!isCharging && isChargingModeActive) {
     console.log("Charging stopped.");
     disableChargingMode();
     enableClock();
