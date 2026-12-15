@@ -53,6 +53,7 @@ var nextEventTitle;
 var nextEventTime;
 var nextEventNotifMinutes = []; // Array of next event notification minutes
 var eventTitleOffset = 0; // For vertical scroll state
+var shouldScrollCalEvents = false; // True when at least one event title overflows LCD width
 var isNotifActive = false;
 var notifTimeoutId;
 
@@ -84,29 +85,34 @@ function drawWeather() {
 }
 
 // Draw an event (agenda) item line
-// Handle vertical scrolling of the event title
+// Handle horizontal scrolling of the event title
+// Return true if the title overflows screen width
 function drawEventLine(prefixStr, titleStr, verticalPos, vScrollOffset) {
   const prefixWidth = g.stringWidth(prefixStr);
   const titleWidth = g.stringWidth(titleStr);
-  const titleScrollOffset = (prefixWidth + titleWidth) > g.getWidth() ? vScrollOffset % titleWidth : 0;
+  const isOverflow = (prefixWidth + titleWidth) > g.getWidth();
+  const titleScrollOffset = isOverflow ? vScrollOffset % titleWidth : 0;
   // titleScrollOffset would be 0 if title fits, i.e., no need for horizontal scrolling
   const titleRightSide = prefixWidth + titleWidth - titleScrollOffset;
   // Draw the title right-aligned at calculated offset
   g.setFontAlign(1, EVENT_ALIGN_V).drawString(titleStr, titleRightSide, verticalPos, true);
   // then mask scrolled-left part with the prefix
   g.setFontAlign(-1, EVENT_ALIGN_V).drawString(prefixStr, LCD_LEFT, verticalPos, true);
+  return isOverflow;
 }
 
 // Draw active and upcoming calendar events
 // The event title would have horizontal offset of vScrollOffset for scroll effect
+// Return true if any event title overflows screen width
 function drawCalEvents(vScrollOffset) {
   g.setColor(0, 0, 0); // black
   g.drawLine(LCD_LEFT, EVENT_FRAME_V, LCD_RIGHT, EVENT_FRAME_V); // Separator line at top of events section
   g.clearRect(LCD_LEFT, EVENT_FRAME_V + 2, LCD_RIGHT, LCD_BOTTOM); // Clear current event data before refreshing
-  g.setFont(FONT4TEXT_SMALL)
+  g.setFont(FONT4TEXT_SMALL);
+  let isOverflow = false;
   if (activeEventTitle) {
     //console.log("Drawing active event");
-    drawEventLine("Now:", activeEventTitle, EVENT_NOW_POS_V, vScrollOffset);
+    isOverflow = drawEventLine("Now:", activeEventTitle, EVENT_NOW_POS_V, vScrollOffset);
   }
   if (nextEventTitle) {
     //console.log("Drawing next event");
@@ -117,8 +123,9 @@ function drawCalEvents(vScrollOffset) {
     const timeStr = locale.time(startDate, 1);
     const ampm = locale.is12Hours() ? locale.meridian(startDate)[0] : "";
     const nextEventTimeStr = `${ampm}${timeStr}:`;
-    drawEventLine(nextEventTimeStr, nextEventTitle, EVENT_NEXT_POS_V, vScrollOffset);
+    isOverflow = drawEventLine(nextEventTimeStr, nextEventTitle, EVENT_NEXT_POS_V, vScrollOffset) || isOverflow;
   }
+  return isOverflow;
 }
 
 function cancelNotifPrompt() {
@@ -233,8 +240,7 @@ function updateCalEvents() {
 }
 
 // Draw main clock components: current time (no sec.) + date
-function drawClock() {
-  var curd = new Date();
+function drawClock(curd) {
   var timeStr = locale.time(curd, 1 /*omit seconds*/);
   var ampmStr = locale.meridian(curd).toUpperCase();
 
@@ -265,10 +271,45 @@ function updateSeconds(curd) {
   g.drawString(secondsStr, SEC_POS_H, SEC_POS_V, true /*clear background*/);
 }
 
+// Global context for clock updates
+var isClockEnabled = false; // Set to 'false' when showing notifications or charging
+var clockUpdateTimeout; // Handle of setTimeout() for next clock update
+var lastDrawnMinute; // Last minute index drawn by full clock redraw
+
+// Schedule next clock update: at start of next minute when locked, or next second when unlocked
+function scheduleNextClockUpdate() {
+  if (clockUpdateTimeout) {
+    clearTimeout(clockUpdateTimeout);
+    clockUpdateTimeout = undefined;
+  }
+  if (!isClockEnabled)
+    return;
+  const now = new Date();
+  let delayMs;
+  if (Bangle.isLocked()) {
+    delayMs = (60 - now.getSeconds()) * 1000 - now.getMilliseconds();
+    if (delayMs <= 0)
+      delayMs += 60000;
+  } else {
+    delayMs = 1000 - now.getMilliseconds();
+    if (delayMs <= 0)
+      delayMs += 1000;
+  }
+  clockUpdateTimeout = setTimeout(() => {
+    clockUpdateTimeout = undefined;
+    updateClock(false);
+  }, delayMs);
+}
+
 // Update the clock
 function updateClock(forceDrawAll) {
-  var curd = new Date();
-  if (curd.getSeconds() == 0 || forceDrawAll) { // Start of a minute or full redraw
+  if (!isClockEnabled)
+    return;
+  const curd = new Date();
+  const curMinute = Math.floor(curd.getTime() / 60000);
+  const isFullRedraw = forceDrawAll || (curMinute !== lastDrawnMinute);
+  if (isFullRedraw) { // Start of a minute or full redraw
+    lastDrawnMinute = curMinute;
     updateCalEvents();
     eventTitleOffset = 0; // Reset events title scroll offset
     if (handleNextEventNotif())
@@ -278,20 +319,20 @@ function updateClock(forceDrawAll) {
     g.clear();
     Bangle.drawWidgets();
     drawWeather();
-    drawClock();
-    drawCalEvents(eventTitleOffset);
+    drawClock(curd);
+    shouldScrollCalEvents = drawCalEvents(eventTitleOffset);
   }
-  if (!Bangle.isLocked()) { 
-    // Update seconds and scroll event title only when unlocked
+  if (!Bangle.isLocked()) {
+    // Update seconds and scroll overflowing event titles only when unlocked
     updateSeconds(curd);
-    drawCalEvents(eventTitleOffset);
-    eventTitleOffset += 12; // For next update on next second
+    if (!isFullRedraw && shouldScrollCalEvents) {
+      drawCalEvents(eventTitleOffset);
+    }
   }
+  if (shouldScrollCalEvents)
+    eventTitleOffset += 12; // For next update on next second
+  scheduleNextClockUpdate();
 }
-
-// Global context for clock updates
-var isClockEnabled = false; // Set to 'false' when showing notifications or charging
-var clockUpdatesInterval; // Handle of setInterval() while clock updates are active
 
 // Trigger appearance/vanish of seconds immediately when unlocked/locked
 function onLock(locked, reason) {
@@ -323,10 +364,12 @@ function cleanupClock() {
   if (!isClockEnabled)
     return;
   isClockEnabled = false;
-  if (clockUpdatesInterval) {
-    clearInterval(clockUpdatesInterval);
-    clockUpdatesInterval = undefined;
+  if (clockUpdateTimeout) {
+    clearTimeout(clockUpdateTimeout);
+    clockUpdateTimeout = undefined;
   }
+  lastDrawnMinute = undefined;
+  shouldScrollCalEvents = false;
   Bangle.removeListener("lock", onLock);
   Bangle.removeListener("touch", onTouch);
 }
@@ -342,10 +385,7 @@ function enableClock() {
   Bangle.on("lock", onLock);
   Bangle.on("touch", onTouch);
 
-  // Schedule clock update every second
-  // TODO: Avoid timer event every second if locked
-  clockUpdatesInterval = setInterval(updateClock, 1000);
-  updateClock(true); // Full clock drawing
+  updateClock(true); // Full clock drawing + schedule next update
 }
 
 function disableClock() {
