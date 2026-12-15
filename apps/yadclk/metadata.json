@@ -2,7 +2,7 @@
   "id": "yadclk",
   "name": "Yad Clock",
   "shortName": "YadClock",
-  "version": "0.09",
+  "version": "0.10",
   "icon": "app.png",
   "dependencies": {
     "android": "app",

@@ -309,24 +309,32 @@ function updateClock(forceDrawAll) {
   const curMinute = Math.floor(curd.getTime() / 60000);
   const isFullRedraw = forceDrawAll || (curMinute !== lastDrawnMinute);
   if (isFullRedraw) { // Start of a minute or full redraw
-    lastDrawnMinute = curMinute;
-    updateCalEvents();
-    eventTitleOffset = 0; // Reset events title scroll offset
-    if (handleNextEventNotif())
-      return; // Do not draw clock if a notification was drawn
-    // Should update the whole clock face
-    g.reset();
-    g.clear();
-    Bangle.drawWidgets();
-    drawWeather();
-    drawClock(curd);
-    shouldScrollCalEvents = drawCalEvents(eventTitleOffset);
+    try {
+      lastDrawnMinute = curMinute;
+      updateCalEvents();
+      eventTitleOffset = 0; // Reset events title scroll offset
+      if (handleNextEventNotif())
+        return; // Do not draw clock if a notification was drawn
+      // Should update the whole clock face
+      g.reset();
+      g.clear();
+      Bangle.drawWidgets();
+      drawWeather();
+      drawClock(curd);
+      shouldScrollCalEvents = drawCalEvents(eventTitleOffset);
+    } catch (e) {
+      console.error("updateClock full redraw error:", e);
+    }
   }
-  if (!Bangle.isLocked()) {
+  if (!Bangle.isLocked() && isClockEnabled) {
     // Update seconds and scroll overflowing event titles only when unlocked
-    updateSeconds(curd);
-    if (!isFullRedraw && shouldScrollCalEvents) {
-      drawCalEvents(eventTitleOffset);
+    try {
+      updateSeconds(curd);
+      if (!isFullRedraw && shouldScrollCalEvents) {
+        drawCalEvents(eventTitleOffset);
+      }
+    } catch (e) {
+      console.error("updateClock seconds error:", e);
     }
   }
   if (shouldScrollCalEvents)
@@ -363,6 +371,7 @@ function onTouch(_zone, p) {
 function cleanupClock() {
   if (!isClockEnabled)
     return;
+  console.log("Clock cleanup (isClockEnabled -> false)");
   isClockEnabled = false;
   if (clockUpdateTimeout) {
     clearTimeout(clockUpdateTimeout);
@@ -377,6 +386,7 @@ function cleanupClock() {
 function enableClock() {
   if (isClockEnabled)
     return;
+  console.log("Clock enabled");
   isClockEnabled = true;
   Bangle.setUI({
     mode: "clock",
@@ -391,6 +401,7 @@ function enableClock() {
 function disableClock() {
   if (!isClockEnabled)
     return;
+  console.log("Clock disabled");
   cleanupClock();
   Bangle.setUI(); // Clear clock UI settings
 }

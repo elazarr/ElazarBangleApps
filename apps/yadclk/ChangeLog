@@ -7,3 +7,4 @@
 0.07: Added charging mode
 0.08: Bug fixes by Antigravity
 0.09: Improved power consumption (less updates when locked)
+0.10: Fixed potential bug - possible loss of scheduling of next clock update
