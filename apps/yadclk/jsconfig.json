@@ -1,0 +1,17 @@
+{
+    "compilerOptions": {
+        "checkJs": true,
+        // input/output
+        "target": "es5",
+        "ignoreDeprecations": "5.0",
+        "noLib": true, // "lib": ["es5"]
+    },
+    "include": [
+        "app.js",
+        "../../typescript/types/*.d.ts"
+    ],
+    "exclude": [
+        "node_modules",
+        "**/node_modules/*"
+    ]
+}
