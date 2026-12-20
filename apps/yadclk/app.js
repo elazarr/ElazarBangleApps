@@ -1,3 +1,5 @@
+// @ts-check
+
 // Load required modules
 const locale = require("locale");
 const weather = require('weather');
@@ -12,8 +14,8 @@ const FONT4TEXT_SMALL = "6x8:2"; // For calendar events (a little smaller)
 const FONT4TEXT_BIG = "Dylex7x13:4"; // Font for generic free text (full ISO8859-1 support)
 
 // Generic display locations
-const LCD_CENTER_H = g.getWidth()/2;
-const LCD_CENTER_V = g.getHeight()/2;
+const LCD_CENTER_H = g.getWidth() / 2;
+const LCD_CENTER_V = g.getHeight() / 2;
 const LCD_TOP = 0;
 const LCD_BOTTOM = g.getHeight();
 const LCD_LEFT = 0;
@@ -48,13 +50,18 @@ const WEATHER_POS_V = LCD_TOP + 35;
 const WEATHER_ICON_SIZE = 15;
 
 // Context for calendar events preview
+/** @type {string|undefined} */
 var activeEventTitle;
+/** @type {string|undefined} */
 var nextEventTitle;
+/** @type {number|undefined} */
 var nextEventTime;
+/** @type {number[]} */
 var nextEventNotifMinutes = []; // Array of next event notification minutes
 var eventTitleOffset = 0; // For vertical scroll state
 var shouldScrollCalEvents = false; // True when at least one event title overflows LCD width
 var isNotifActive = false;
+/** @type {TimeoutId|undefined} */
 var notifTimeoutId;
 
 // Constants to define events preview window limit
@@ -72,21 +79,26 @@ function drawWeather() {
     console.warn("Failed getting weather data");
     return;
   }
-  g.clearRect(WEATHER_POS_H - WEATHER_ICON_SIZE - 4*12, WEATHER_POS_V - WEATHER_ICON_SIZE/2,
-              WEATHER_POS_H, WEATHER_POS_V + WEATHER_ICON_SIZE/2);
-  if (w.temp && (w.code||w.txt)) {
+  g.clearRect(WEATHER_POS_H - WEATHER_ICON_SIZE - 4 * 12, WEATHER_POS_V - WEATHER_ICON_SIZE / 2,
+    WEATHER_POS_H, WEATHER_POS_V + WEATHER_ICON_SIZE / 2);
+  if (w.temp && (w.code || w.txt)) {
     weather.drawIcon(w, WEATHER_POS_H - WEATHER_ICON_SIZE, WEATHER_POS_V, WEATHER_ICON_SIZE);
-    const t = locale.temp(w.temp-273.15);  // applies conversion
-    g.setFont(FONT4TEXT).setFontAlign(1, 0).setColor(0,0,0);
+    const t = locale.temp(w.temp - 273.15);  // applies conversion
+    g.setFont(FONT4TEXT).setFontAlign(1, 0).setColor(0, 0, 0);
     g.drawString(t, WEATHER_POS_H - WEATHER_ICON_SIZE - 15, WEATHER_POS_V, true);
   } else {
     console.warn("Weather data is partial: w =", w);
   }
 }
 
-// Draw an event (agenda) item line
-// Handle horizontal scrolling of the event title
-// Return true if the title overflows screen width
+/** Draw an event (agenda) item line
+ *  Handle horizontal scrolling of the event title
+ * @param {string} prefixStr
+ * @param {string} titleStr
+ * @param {number} verticalPos
+ * @param {number} vScrollOffset
+ * @returns {boolean} - true if the title overflows screen width
+ */
 function drawEventLine(prefixStr, titleStr, verticalPos, vScrollOffset) {
   const prefixWidth = g.stringWidth(prefixStr);
   const titleWidth = g.stringWidth(titleStr);
@@ -101,9 +113,11 @@ function drawEventLine(prefixStr, titleStr, verticalPos, vScrollOffset) {
   return isOverflow;
 }
 
-// Draw active and upcoming calendar events
-// The event title would have horizontal offset of vScrollOffset for scroll effect
-// Return true if any event title overflows screen width
+/** Draw active and upcoming calendar events
+ *  The event title would have horizontal offset of vScrollOffset for scroll effect
+ * @param {number} vScrollOffset - vertical offset for scroll effect
+ * @returns {boolean} - true if any event title overflows screen width
+ */
 function drawCalEvents(vScrollOffset) {
   g.setColor(0, 0, 0); // black
   g.drawLine(LCD_LEFT, EVENT_FRAME_V, LCD_RIGHT, EVENT_FRAME_V); // Separator line at top of events section
@@ -114,7 +128,7 @@ function drawCalEvents(vScrollOffset) {
     //console.log("Drawing active event");
     isOverflow = drawEventLine("Now:", activeEventTitle, EVENT_NOW_POS_V, vScrollOffset);
   }
-  if (nextEventTitle) {
+  if (nextEventTitle && nextEventTime) {
     //console.log("Drawing next event");
     // Convert event timestamp in Unix Epoch seconds
     // to Date(epoch millisec) then use locale.time
@@ -139,11 +153,11 @@ function cancelNotifPrompt() {
   }
 }
 
-// Handle notification about upcoming next event
-// Return `true` if a notification was initiated
-function handleNextEventNotif()
-{
-  if (!nextEventTitle)
+/** Handle notification about upcoming next event
+ *  @returns {boolean} - `true` if a notification was initiated
+ */
+function handleNextEventNotif() {
+  if (!nextEventTitle || !nextEventTime)
     return false;
   const minuteAccuracySeconds = 10; // Accuracy in seconds of minutes calculation to compensate for "late notification"
   const minutes2Next = Math.floor((nextEventTime - getTime() + minuteAccuracySeconds) / 60);
@@ -165,9 +179,9 @@ function handleNextEventNotif()
         enableClock();
       }
     }, CAL_EVENT_NOTIF_TIMEOUT);
-    const buttons = nextEventNotifMinutes[0] ? {"OK": 0, "Snooze": 1} : {"OK": 0}; 
+    const buttons = nextEventNotifMinutes[0] ? { "OK": 0, "Snooze": 1 } : { "OK": 0 };
     // On last notification don't show "Snooze" option
-    E.showPrompt(nextEventTitle, {title: `In ${minutes2Next} min.`, buttons})
+    E.showPrompt(nextEventTitle, { title: `In ${minutes2Next} min.`, buttons })
       .then((v) => {
         if (!isNotifActive)
           return;
@@ -190,6 +204,14 @@ function handleNextEventNotif()
 
 //const TEST_START_TIME = getTime(); //TEST
 
+/**
+ * An Android calendar event, as written by Gadgetbridge
+ * @typedef {Object} AndroidCalendarEvent
+ * @property {string} title - Event title as shown in the preview
+ * @property {number} timestamp - Event start time, Unix epoch seconds
+ * @property {number} durationInSeconds - Event length in seconds
+ */
+
 // Update calendar events from Android calendar, if available
 function updateCalEvents() {
   // Clear previous events strings
@@ -197,19 +219,35 @@ function updateCalEvents() {
   nextEventTitle = undefined;
   const prevNextEventTime = nextEventTime; // Save to test if to re-arm notifications
   nextEventTime = undefined;
-  const calendar = require("Storage").readJSON("android.calendar.json", true);
+  // readJSON() is typed as returning `unknown`
+  /** @type {AndroidCalendarEvent[]|{events: AndroidCalendarEvent[]}} */
+  var calendar = /** @type {any} */ (require("Storage").readJSON("android.calendar.json", true));
   if (!calendar) {
     console.warn("Could not fetch Android calendar data");
     return;
   }
-  var activeEndTime; // Save end time of selected active event
+  // Gadgetbridge normally writes a plain array, but tolerate an
+  // object wrapper (eg. { events: [...] }) just in case.
+  if (!Array.isArray(calendar)) {
+    if (Array.isArray(calendar.events)) {
+      calendar = calendar.events;
+    } else {
+      console.warn("Unexpected Android calendar data format");
+      return;
+    }
+  }
+  if (calendar.length === 0) {
+    console.warn("Calendar is empty");
+    return;
+  }
   // Scan events to find active and upcoming (next) event
   const now = getTime();
   const previewHorizon = now + EVENTS_PREVIEW_LIMIT;
   for (const e of calendar) {
     const startTime = e.timestamp;
     const endTime = startTime + e.durationInSeconds;
-    if (!activeEventTitle || (endTime < activeEndTime)) {
+    var activeEndTime; // Save end time of selected active event
+    if (!activeEventTitle || (activeEndTime && endTime < activeEndTime)) {
       // Look for active event if not found, yet,
       // or if there is a shorter event that is active now
       // (to handle case of events with long-span that has
@@ -220,11 +258,11 @@ function updateCalEvents() {
         continue; // Cannot be "next"
       }
     }
-    if (!nextEventTitle || (startTime < nextEventTime)) {
+    if (!nextEventTitle || (nextEventTime && startTime < nextEventTime)) {
       // If no upcoming event, yet,
       // or this event starts before previously set next event
       // (this sets next and the earliest in the future)
-      if ((startTime > now) && (startTime < previewHorizon)) { 
+      if ((startTime > now) && (startTime < previewHorizon)) {
         // This event has not stared, yet, and not too far.
         nextEventTitle = e.title;
         nextEventTime = startTime; // Save for testing against other events in the future
@@ -239,7 +277,10 @@ function updateCalEvents() {
   }
 }
 
-// Draw main clock components: current time (no sec.) + date
+/**
+ * Draw main clock components: current time (no sec.) + date
+ * @param {Date} curd
+ */
 function drawClock(curd) {
   var timeStr = locale.time(curd, 1 /*omit seconds*/);
   var ampmStr = locale.meridian(curd).toUpperCase();
@@ -254,26 +295,30 @@ function drawClock(curd) {
   g.drawString(ampmStr, AMPM_POS_H, AMPM_POS_V, true /*clear background*/);
 
   // draw the date, in a normal font
-  const dayStr = `${locale.dow(curd).slice(0,3)}.`
+  const dayStr = `${locale.dow(curd).slice(0, 3)}.`
   g.setFont(FONT4TEXT);
   // Push day to the left
   g.setFontAlign(-1, DATE_ALIGN_V).drawString(dayStr, LCD_LEFT + 1, DATE_POS_V, true /*clear background*/);
-  const dateStr = `${curd.getDate()}/${curd.getMonth()+1}/${curd.getFullYear().toString().slice(2,)}`;
+  const dateStr = `${curd.getDate()}/${curd.getMonth() + 1}/${curd.getFullYear().toString().slice(2,)}`;
   // Push date to the right
   g.setFontAlign(1, DATE_ALIGN_V).drawString(dateStr, LCD_RIGHT - 1, DATE_POS_V, true /*clear background*/);
 }
 
-// Update just the seconds
-// Invoked only when clock is unlocked
+/** Update just the seconds
+ *  Invoked only when clock is unlocked
+ * @param {Date} curd
+ */
 function updateSeconds(curd) {
-  var secondsStr = curd.getSeconds().toString().padStart(2,0);
-  g.setFont(FONT4DIGITS_SMALL).setFontAlign(0,0).setColor(0, 0, 0);
+  var secondsStr = curd.getSeconds().toString().padStart(2, 0);
+  g.setFont(FONT4DIGITS_SMALL).setFontAlign(0, 0).setColor(0, 0, 0);
   g.drawString(secondsStr, SEC_POS_H, SEC_POS_V, true /*clear background*/);
 }
 
 // Global context for clock updates
 var isClockEnabled = false; // Set to 'false' when showing notifications or charging
+/** @type {TimeoutId|undefined} */
 var clockUpdateTimeout; // Handle of setTimeout() for next clock update
+/** @type {number|undefined} */
 var lastDrawnMinute; // Last minute index drawn by full clock redraw
 
 // Schedule next clock update: at start of next minute when locked, or next second when unlocked
@@ -301,7 +346,10 @@ function scheduleNextClockUpdate() {
   }, delayMs);
 }
 
-// Update the clock
+/**
+ * Update the clock
+ * @param {boolean} forceDrawAll 
+ */
 function updateClock(forceDrawAll) {
   if (!isClockEnabled)
     return;
@@ -342,7 +390,11 @@ function updateClock(forceDrawAll) {
   scheduleNextClockUpdate();
 }
 
-// Trigger appearance/vanish of seconds immediately when unlocked/locked
+/**
+ * Trigger appearance/vanish of seconds immediately when unlocked/locked
+ * @param {boolean} locked 
+ * @param {string} reason 
+ */
 function onLock(locked, reason) {
   console.log("lock event: locked =", locked, "reason =", reason);
   if (isClockEnabled) {
@@ -351,11 +403,17 @@ function onLock(locked, reason) {
 }
 
 // Handle touch zones on the clock face
+/**
+ * 
+ * @param {number} _zone 
+ * @param {{ x: number, y: number }} p 
+ * @returns 
+ */
 function onTouch(_zone, p) {
   if (!isClockEnabled)
     return; // Ignore custom touch events if not showing clock face
   // Touch in events preview section -> Agenda app
-  if (p.y > EVENT_FRAME_V) { 
+  if (p.y > EVENT_FRAME_V) {
     console.log("Switching to Agenda app...");
     // Provide haptic feedback before loading
     Bangle.buzz(50).then(() => { load("agenda.app.js"); });
@@ -423,8 +481,11 @@ const CHARGE_TEXT_ALIGN_H = -1;
 const CHARGE_TEXT_ALIGN_V = -1;
 const CHARGE_TEXT_ROTATION = 3;
 
+/** @type {boolean} */
 var isChargingModeActive;
+/** @type {IntervalId|undefined} */
 var chargeUpdatesInterval; // Handle of setInterval() while in charging mode
+/** @type {boolean} */
 var chargeUpdateHigh = false; // State of charge display toggle
 
 function updateCharge() {
@@ -473,7 +534,7 @@ function disableChargingMode() {
 Bangle.loadWidgets();
 
 // Charging event to switch to charging mode display
-Bangle.on("charging", isCharging => { 
+Bangle.on("charging", isCharging => {
   if (isCharging && !isChargingModeActive) {
     console.log("Charging detected...");
     cancelNotifPrompt();
