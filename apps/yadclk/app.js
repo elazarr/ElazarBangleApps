@@ -43,7 +43,7 @@ const EVENT_FRAME_V = LCD_BOTTOM - 40;
 const EVENT_NOW_POS_V = LCD_BOTTOM - 20;
 const EVENT_NEXT_POS_V = LCD_BOTTOM - 2;
 const EVENT_ALIGN_V = 1; // Above anchor
-const EVENT_ALIGN_H = -1; // From left side to the right
+const EVENT_ALIGN_H = -1; // From left side to the right (negated for right-aligned scrolling title)
 // Position for weather info
 const WEATHER_POS_H = LCD_RIGHT;
 const WEATHER_POS_V = LCD_TOP + 35;
@@ -107,9 +107,9 @@ function drawEventLine(prefixStr, titleStr, verticalPos, vScrollOffset) {
   // titleScrollOffset would be 0 if title fits, i.e., no need for horizontal scrolling
   const titleRightSide = prefixWidth + titleWidth - titleScrollOffset;
   // Draw the title right-aligned at calculated offset
-  g.setFontAlign(1, EVENT_ALIGN_V).drawString(titleStr, titleRightSide, verticalPos, true);
+  g.setFontAlign(-EVENT_ALIGN_H, EVENT_ALIGN_V).drawString(titleStr, titleRightSide, verticalPos, true);
   // then mask scrolled-left part with the prefix
-  g.setFontAlign(-1, EVENT_ALIGN_V).drawString(prefixStr, LCD_LEFT, verticalPos, true);
+  g.setFontAlign(EVENT_ALIGN_H, EVENT_ALIGN_V).drawString(prefixStr, LCD_LEFT, verticalPos, true);
   return isOverflow;
 }
 
